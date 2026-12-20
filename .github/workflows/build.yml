@@ -1,0 +1,60 @@
+name: Build JARVIS Pro Windows
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Unzip the uploaded project
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem -Path . -Filter *.zip -File | Select-Object -First 1
+          if ($zip) {
+            Write-Host "Unzipping $($zip.Name)"
+            Expand-Archive -LiteralPath $zip.FullName -DestinationPath app-src -Force
+          } else {
+            Write-Host "No zip found - using repo files directly"
+            New-Item -ItemType Directory -Path app-src | Out-Null
+            Get-ChildItem -Force | Where-Object { $_.Name -notin @('app-src', '.git', '.github') } | Copy-Item -Destination app-src -Recurse -Force
+          }
+          $pkg = Get-ChildItem -Path app-src -Filter package.json -Recurse -File | Where-Object { $_.FullName -notmatch 'node_modules' } | Select-Object -First 1
+          if (-not $pkg) { throw "package.json not found - is the zip the JARVIS Pro Windows project?" }
+          "APP_DIR=$($pkg.DirectoryName -replace '\\','/')" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Project folder: $($pkg.DirectoryName)"
+
+      - name: Install
+        shell: pwsh
+        working-directory: ${{ env.APP_DIR }}
+        run: npm install
+
+      - name: Build the .exe
+        shell: pwsh
+        working-directory: ${{ env.APP_DIR }}
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+        run: npm run dist
+
+      - name: Save the .exe files as a download
+        uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-Pro-Windows
+          path: ${{ env.APP_DIR }}/dist/*.exe
+
+      - name: Publish a Release with the .exe
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: JARVIS Pro Windows build ${{ github.run_number }}
+          files: ${{ env.APP_DIR }}/dist/*.exe
